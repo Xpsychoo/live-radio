@@ -15,6 +15,19 @@ import SimilarStations from "./SimilarStations";
 import { formatCountdown } from "./useSleepTimer";
 
 const SLEEP_OPTIONS = [15, 30, 45, 60, 90];
+
+/**
+ * True when the element sits inside something that scrolls sideways (the "More like this" row,
+ * the station list). A sideways swipe there should scroll it, not change station.
+ */
+function insideSideScroller(target: Element, root: Element): boolean {
+  for (let el: Element | null = target; el && el !== root; el = el.parentElement) {
+    if (el.classList.contains("np-list")) return true;
+    const overflowX = getComputedStyle(el).overflowX;
+    if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth) return true;
+  }
+  return false;
+}
 import { shareStation } from "@/lib/share";
 
 type Skin = "radio" | "vinyl";
@@ -106,7 +119,7 @@ export default function NowPlaying(p: Props) {
     let lockUntil = 0;
     let reset: ReturnType<typeof setTimeout> | undefined;
     const onWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || (e.target as Element).closest(".np-list")) return;
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || insideSideScroller(e.target as Element, el)) return;
       e.preventDefault();
       if (performance.now() < lockUntil) return;
       acc += e.deltaX;
