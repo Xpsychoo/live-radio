@@ -14,3 +14,16 @@ export function hueFrom(text: string): number {
 export function streamInfo(codec: string, bitrate: number): string {
   return [codec, bitrate ? `${bitrate} kbps` : ""].filter(Boolean).join(" · ");
 }
+
+// Radio Browser uses formal names ("The Russian Federation"); show the common ones.
+const displayNames =
+  typeof Intl !== "undefined" && "DisplayNames" in Intl ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
+
+/** "IN" -> "India", "RU" -> "Russia". */
+export function countryName(code: string, fallback = code): string {
+  try {
+    return displayNames?.of(code) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}

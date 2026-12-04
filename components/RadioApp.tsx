@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Country, Station, StationsResponse } from "@/lib/types";
 import { flagEmoji } from "@/lib/format";
+import { LIST_PAGE_SIZE, SEO_GENRES, genreName, listingCopy, listingPath } from "@/lib/seo";
 import { useLocalStorage } from "./useLocalStorage";
 import { usePlayer } from "./usePlayer";
 import StationCard from "./StationCard";
@@ -18,7 +19,12 @@ const GENRES = [
   "pop", "news", "rock", "jazz", "classical", "bollywood", "talk", "electronic",
   "hiphop", "lofi", "devotional", "sports", "chillout", "oldies", "country",
 ];
-const PAGE_SIZE = 40;
+/** Countries linked from the "Browse" section (most stations first). */
+const BROWSE_COUNTRIES = [
+  "US", "GB", "IN", "DE", "FR", "ES", "IT", "BR", "CA", "AU",
+  "MX", "NL", "RU", "PL", "TR", "AR", "PK", "ZA", "JP", "AE",
+];
+const PAGE_SIZE = LIST_PAGE_SIZE;
 /** Auto-skip gives up after this many unavailable stations in a row. */
 const MAX_AUTO_SKIPS = 5;
 const SKIP_COUNTDOWN = 3;
@@ -36,14 +42,27 @@ function subscribeOnline(cb: () => void) {
   };
 }
 
-/** initialStation: set by a shared /station/<id> link; opens it in the full-screen player. */
-export default function RadioApp({ initialStation }: { initialStation?: Station } = {}) {
+interface Props {
+  /** Set by a shared /station/<id> link; opens it in the full-screen player. */
+  initialStation?: Station;
+  /** Server-rendered heading (station pages). Listing pages derive theirs from the filters. */
+  heading?: { h1: string; intro: string };
+  /** First page of stations, rendered on the server so search engines see them. */
+  initial?: StationsResponse;
+  /** Landing pages (/radio/india, /genre/jazz): these filters win over the saved ones. */
+  initialFilter?: { country?: string; genre?: string };
+}
+
+const filterKey = (search: string, country: string, genre: string, sort: string) =>
+  [search, country, genre, sort].join("|");
+
+export default function RadioApp({ initialStation, heading, initial, initialFilter }: Props = {}) {
   // Everything the listener picks is remembered for their next visit.
   const [tab, setTab] = useLocalStorage<Tab>("radio:tab", "discover");
   const [query, setQuery] = useLocalStorage("radio:query", "");
   const [search, setSearch] = useState("");
-  const [country, setCountryValue] = useLocalStorage("radio:country", "");
-  const [genre, setGenre] = useLocalStorage("radio:genre", "");
+  const [country, setCountryValue] = useLocalStorage("radio:country", initialFilter?.country ?? "");
+  const [genre, setGenre] = useLocalStorage("radio:genre", initialFilter?.genre ?? "");
   const [sort, setSort] = useLocalStorage<Sort>("radio:sort", "votes");
   const [recentCountries, setRecentCountries] = useLocalStorage<string[]>("radio:recent-countries", []);
   const [detected, setDetected] = useState<string | null>(null);
@@ -52,33 +71,49 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
   // False until saved settings are loaded, so the first station fetch uses them.
   const [hydrated, setHydrated] = useState(false);
   const [countries, setCountries] = useState<Country[]>([]);
-  const [stations, setStations] = useState<Station[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [stations, setStations] = useState<Station[]>(initial?.stations ?? []);
+  const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(initial?.rawCount === PAGE_SIZE);
   const [reloadKey, setReloadKey] = useState(0);
-  const nextOffset = useRef(0);
+  const nextOffset = useRef(initial ? PAGE_SIZE : 0);
+  // The filters the server-rendered stations were fetched with; the first fetch is skipped if they still apply.
+  const ssrKey = useRef(
+    initial ? filterKey("", initialFilter?.country ?? "", initialFilter?.genre ?? "", "votes") : null,
+  );
   const moreAbort = useRef<AbortController | null>(null);
   const [favorites, setFavorites] = useLocalStorage<Station[]>("radio:favorites", []);
   const [recent, setRecent] = useLocalStorage<Station[]>("radio:recent", []);
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine, () => true);
 
   useEffect(() => {
-    try {
-      setSearch(String(JSON.parse(localStorage.getItem("radio:query") ?? '""')).trim());
-    } catch {
-      // Ignore a corrupt saved query.
+    const urlQuery = new URLSearchParams(location.search).get("q")?.trim();
+    if (initialFilter || urlQuery) {
+      // A landing page or a search from Google: show exactly that, not the saved filters.
+      setTab("discover");
+      setCountryValue(initialFilter?.country ?? "");
+      setGenre(initialFilter?.genre ?? "");
+      setQuery(urlQuery ?? "");
+      setSearch(urlQuery ?? "");
+      setHydrated(true);
+    } else {
+      try {
+        setSearch(String(JSON.parse(localStorage.getItem("radio:query") ?? '""')).trim());
+      } catch {
+        // Ignore a corrupt saved query.
+      }
+      if (!firstVisit) setHydrated(true);
     }
-    if (!firstVisit) setHydrated(true);
     fetch("/api/geo", { signal: AbortSignal.timeout(2500) })
       .then((r) => (r.ok ? (r.json() as Promise<{ country: string | null }>) : null))
       .catch(() => null)
       .then((d) => {
         const code = d?.country ?? null;
         setDetected(code);
+        if (initialFilter || urlQuery || !firstVisit) return;
         // First visit: start with stations from the listener's own country.
-        if (firstVisit && code) setCountryValue(code);
-        if (firstVisit) setHydrated(true);
+        if (code) setCountryValue(code);
+        setHydrated(true);
       });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -279,6 +314,10 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
   // Reload the first page whenever a filter changes.
   useEffect(() => {
     if (!hydrated) return;
+    const key = filterKey(search, country, genre, sort);
+    const ssr = ssrKey.current;
+    ssrKey.current = null;
+    if (ssr !== null && ssr === key) return; // The server already rendered this list.
     moreAbort.current?.abort();
     const ac = new AbortController();
     setLoading(true);
@@ -298,7 +337,22 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
         if (!ac.signal.aborted) setLoading(false);
       });
     return () => ac.abort();
-  }, [fetchPage, reloadKey, hydrated]);
+  }, [fetchPage, reloadKey, hydrated]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The address bar follows the filters (/radio/india/jazz), so any view can be shared or bookmarked.
+  // On a shared station link it stays put until the listener changes a filter.
+  const hydratedFilter = useRef<string | null>(null);
+  const [filtersTouched, setFiltersTouched] = useState(false);
+  useEffect(() => {
+    if (!hydrated) return;
+    const key = `${country}|${genre}`;
+    if (hydratedFilter.current === null) hydratedFilter.current = key;
+    const touched = filtersTouched || key !== hydratedFilter.current;
+    if (touched !== filtersTouched) setFiltersTouched(touched);
+    if (initialStation && !touched) return;
+    const path = listingPath(country, genre);
+    if (location.pathname !== path) history.replaceState(history.state, "", path);
+  }, [country, genre, hydrated]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadMore = async () => {
     const ac = new AbortController();
@@ -332,10 +386,42 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
     return () => window.removeEventListener("keydown", onKey);
   }, [player.toggle]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const genreInfo = genre ? { tag: genre, name: genreName(genre) } : null;
+  const copy = heading && !filtersTouched ? heading : listingCopy(country ? { code: country } : null, genreInfo);
+
+  // The tab shows what's playing; otherwise the page's own title (as served, or for the current filters).
+  // (Next.js can write its own <title> after hydration, so keep ours in place when that happens.)
+  const serverTitle = useRef("");
+  const wantedTitle = useRef("");
   useEffect(() => {
-    document.title =
-      player.station && player.status === "playing" ? `▶ ${player.station.name} · Live Radio` : "Live Radio";
-  }, [player.station, player.status]);
+    if (!serverTitle.current) serverTitle.current = document.title;
+    const base =
+      filtersTouched || (!heading && !initialFilter && hydrated && (country || genre))
+        ? listingCopy(country ? { code: country } : null, genreInfo).title
+        : serverTitle.current;
+    wantedTitle.current =
+      player.station && player.status === "playing" ? `▶ ${player.station.name} · Live Radio` : base;
+    document.title = wantedTitle.current;
+  }, [player.station, player.status, country, genre, filtersTouched, hydrated]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const keep = () => {
+      if (wantedTitle.current && document.title !== wantedTitle.current) document.title = wantedTitle.current;
+    };
+    const mo = new MutationObserver(keep);
+    mo.observe(document.head, { subtree: true, childList: true, characterData: true });
+    return () => mo.disconnect();
+  }, []);
+
+  // Browse links are real links for search engines; in the app they just switch filters.
+  const browse = (e: React.MouseEvent, next: { country?: string; genre?: string }) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    setQuery("");
+    setSearch("");
+    if (next.country !== undefined) setCountry(next.country);
+    if (next.genre !== undefined) setGenre(next.genre);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   // Installable, and the app shell opens without a connection.
   useEffect(() => {
@@ -364,7 +450,7 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
       <header className="top">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
-          <h1>Live Radio</h1>
+          <span className="brand-name">Live Radio</span>
         </div>
         <nav className="tabs" aria-label="Sections">
           {(
@@ -390,6 +476,11 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
       <main>
         {tab === "discover" && (
           <>
+            <div className="intro">
+              <h1>{copy.h1}</h1>
+              <p>{copy.intro}</p>
+            </div>
+
             <div className="filters">
               <label className="search">
                 <SearchIcon />
@@ -419,7 +510,7 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
                 <DiceIcon />
                 {surprising ? "Picking…" : "Surprise me"}
               </button>
-              {["", ...GENRES].map((g) => (
+              {["", ...GENRES, ...(genre && !GENRES.includes(genre) ? [genre] : [])].map((g) => (
                 <button key={g || "all"} className={genre === g ? "on" : ""} onClick={() => setGenre(g)} aria-pressed={genre === g}>
                   {g || "All"}
                 </button>
@@ -534,6 +625,34 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
           ))}
 
         <div className="footer-spacer" />
+        {tab === "discover" && (
+          <nav className="browse" aria-label="Browse radio">
+            <div>
+              <h2>Radio by genre</h2>
+              <ul>
+                {SEO_GENRES.map((g) => (
+                  <li key={g.tag}>
+                    <a href={listingPath(country, g.tag)} onClick={(e) => browse(e, { genre: g.tag })}>
+                      {g.name} radio{country ? ` ${countryName(country)}` : ""}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h2>Radio by country</h2>
+              <ul>
+                {BROWSE_COUNTRIES.map((c) => (
+                  <li key={c}>
+                    <a href={listingPath(c, "")} onClick={(e) => browse(e, { country: c, genre: "" })}>
+                      {flagEmoji(c)} {countryName(c)} radio
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </nav>
+        )}
         <SiteFooter />
       </main>
 

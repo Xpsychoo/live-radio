@@ -2,11 +2,10 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Country } from "@/lib/types";
-import { flagEmoji } from "@/lib/format";
+import { countryName, flagEmoji } from "@/lib/format";
 import { ChevronDownIcon, SearchIcon } from "./icons";
 
-// Radio Browser uses formal names ("The Russian Federation"); show the common ones.
-const displayNames = typeof Intl !== "undefined" && "DisplayNames" in Intl ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
+export { countryName };
 
 // Extra words people search with.
 const ALIASES: Record<string, string> = {
@@ -21,14 +20,6 @@ const ALIASES: Record<string, string> = {
   IR: "persia",
   CI: "ivory coast",
 };
-
-export function countryName(code: string, fallback = code): string {
-  try {
-    return displayNames?.of(code) ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 interface Props {
   countries: Country[];

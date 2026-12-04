@@ -35,6 +35,22 @@ vercel --prod      # production
 Or push to GitHub and import the repo at vercel.com/new. No environment variables are needed.
 `vercel.json` pins functions to the Mumbai region (`bom1`); change or remove it to suit your listeners.
 
+Optional environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SITE_URL` | Public address used in canonical links, the sitemap and share cards (default `https://cloudradio.vercel.app`). Set it if you move to your own domain. |
+| `GOOGLE_SITE_VERIFICATION` | The code from Google Search Console's "HTML tag" verification method. |
+| `BING_SITE_VERIFICATION` | The code from Bing Webmaster Tools' meta tag verification. |
+
+## Search engines
+
+- Landing pages for every country (`/radio/india`), genre (`/genre/jazz`) and both (`/radio/india/bollywood`), with their own title, description and heading, and the stations rendered on the server.
+- The address bar follows the filters, so any view can be shared or bookmarked.
+- `sitemap.xml` lists the home page, the genre and country pages and the most-played stations; `robots.txt` points to it.
+- Structured data: website search box, breadcrumbs, station lists and `RadioStation` for station pages.
+- Preview images for the home, country, genre and station pages.
+
 ## How it works
 
 - `app/api/stations`, `app/api/countries`: server routes that query Radio Browser (with mirror fallback) and cache results at Vercel's edge.
