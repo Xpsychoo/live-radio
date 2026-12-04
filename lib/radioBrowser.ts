@@ -1,45 +1,56 @@
 import type { Station } from "./types";
 
 // Radio Browser (https://www.radio-browser.info) is a free, community-run station
-// directory. It runs several mirrors; we discover them and fall back between them.
-const FALLBACK_SERVERS = [
-  "de1.api.radio-browser.info",
-  "de2.api.radio-browser.info",
-  "fi1.api.radio-browser.info",
-];
+// directory served from several mirrors. We use the mirrors it announces plus the ones
+// known to exist, so one mirror going down never takes the app down with it.
+// (Checked December 2026: only de1 and de2 are alive; fi1, nl1 and at1 are gone.)
+const KNOWN_SERVERS = ["de1.api.radio-browser.info", "de2.api.radio-browser.info"];
 const USER_AGENT = "LiveRadioWeb/1.0";
+const DOWN_FOR_MS = 2 * 60 * 1000;
 
-let serverCache: { list: string[]; at: number } | null = null;
+let discovered: { list: string[]; at: number } | null = null;
+/** Mirrors that failed recently, and until when to try them last. */
+const downUntil = new Map<string, number>();
 
-async function getServers(): Promise<string[]> {
-  if (serverCache && Date.now() - serverCache.at < 60 * 60 * 1000) return serverCache.list;
+function shuffle<T>(list: T[]): T[] {
+  return list
+    .map((v) => ({ v, r: Math.random() }))
+    .sort((a, b) => a.r - b.r)
+    .map(({ v }) => v);
+}
+
+async function discoverServers(): Promise<string[]> {
+  if (discovered && Date.now() - discovered.at < 60 * 60 * 1000) return discovered.list;
   try {
     const res = await fetch("https://all.api.radio-browser.info/json/servers", {
       headers: { "User-Agent": USER_AGENT },
       signal: AbortSignal.timeout(4000),
       next: { revalidate: 3600 },
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as { name: string }[];
-    const names = [...new Set(data.map((d) => d.name))].filter((n) =>
-      n.endsWith(".api.radio-browser.info"),
-    );
-    if (names.length) {
-      // Spread load across mirrors, as the directory asks clients to.
-      names.sort(() => Math.random() - 0.5);
-      serverCache = { list: names, at: Date.now() };
-      return names;
-    }
+    const names = [...new Set(data.map((d) => d.name))].filter((n) => n.endsWith(".api.radio-browser.info"));
+    discovered = { list: names, at: Date.now() };
+    return names;
   } catch {
-    // Discovery failed: use the known mirrors.
+    return []; // Discovery failed: the known mirrors still work.
   }
-  return FALLBACK_SERVERS;
 }
 
-/** GET a Radio Browser path, trying up to three mirrors. revalidate 0 = never cache. */
+/** Mirrors to try, in order: healthy ones shuffled (to spread load, as the directory asks), recently failed ones last. */
+export async function getServers(): Promise<string[]> {
+  const all = [...new Set([...(await discoverServers()), ...KNOWN_SERVERS])];
+  const now = Date.now();
+  const healthy = all.filter((h) => (downUntil.get(h) ?? 0) <= now);
+  const down = all.filter((h) => (downUntil.get(h) ?? 0) > now).sort((a, b) => downUntil.get(a)! - downUntil.get(b)!);
+  return [...shuffle(healthy), ...down];
+}
+
+/** GET a Radio Browser path, trying each mirror in turn. revalidate 0 = never cache. */
 export async function rbFetch<T>(path: string, revalidate: number): Promise<T> {
   const servers = await getServers();
   let lastError: unknown = new Error("No Radio Browser server reachable");
-  for (const host of servers.slice(0, 3)) {
+  for (const host of servers.slice(0, 4)) {
     try {
       const res = await fetch(`https://${host}${path}`, {
         headers: { "User-Agent": USER_AGENT },
@@ -47,9 +58,12 @@ export async function rbFetch<T>(path: string, revalidate: number): Promise<T> {
         ...(revalidate > 0 ? { next: { revalidate } } : { cache: "no-store" as const }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status} from ${host}`);
-      return (await res.json()) as T;
+      const json = (await res.json()) as T;
+      downUntil.delete(host);
+      return json;
     } catch (err) {
       lastError = err;
+      downUntil.set(host, Date.now() + DOWN_FOR_MS);
     }
   }
   throw lastError;
