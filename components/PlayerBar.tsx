@@ -19,6 +19,11 @@ interface Props {
   onVolume: (v: number) => void;
   onToggleFavorite: () => void;
   onExpand: () => void;
+  /** Seconds until auto-skip moves to the next station, or null. */
+  skipIn: number | null;
+  onCancelSkip: () => void;
+  /** Sleep timer milliseconds left, or null. */
+  sleepLeft: number | null;
 }
 
 const STATUS_TEXT: Record<PlayerStatus, string> = {
@@ -51,7 +56,13 @@ export default function PlayerBar(p: Props) {
           <div className="player-name">{station.name}</div>
           <div className={`player-status s-${status}`} aria-live="polite">
             {status === "playing" && <span className="live-dot" />}
-            {STATUS_TEXT[status]}
+            {status === "error" && p.skipIn !== null ? `Station offline · next in ${p.skipIn}` : STATUS_TEXT[status]}
+            {p.sleepLeft !== null && status !== "error" && (
+              <span className="sleep-badge" title="Sleep timer">
+                {" "}
+                · 🌙 {Math.ceil(p.sleepLeft / 60000)}m
+              </span>
+            )}
             {status !== "error" && (
               <span className="player-sub">
                 {station.countryCode && ` · ${flagEmoji(station.countryCode)}`}
@@ -66,11 +77,16 @@ export default function PlayerBar(p: Props) {
       </button>
 
       <div className="player-controls">
-        {status === "error" && (
-          <button className="retry-btn" onClick={p.onRetry}>
-            Retry
-          </button>
-        )}
+        {status === "error" &&
+          (p.skipIn !== null ? (
+            <button className="retry-btn subtle" onClick={p.onCancelSkip}>
+              Cancel
+            </button>
+          ) : (
+            <button className="retry-btn" onClick={p.onRetry}>
+              Retry
+            </button>
+          ))}
         <button className={`icon-btn fav${p.favorite ? " on" : ""}`} onClick={p.onToggleFavorite} aria-pressed={p.favorite} aria-label="Favorite">
           <HeartIcon filled={p.favorite} />
         </button>

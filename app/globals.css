@@ -1058,3 +1058,42 @@ main {
 .empty-action:active {
   transform: scale(0.97);
 }
+
+/* Surprise me: first item of the genre row */
+.chips .surprise {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: var(--grad);
+  color: #fff;
+  font-weight: 600;
+  text-transform: none;
+  box-shadow: 0 6px 16px rgba(123, 47, 247, 0.3);
+}
+
+.chips .surprise:hover svg {
+  transform: rotate(-15deg);
+}
+
+.chips .surprise svg {
+  transition: transform 0.2s;
+}
+
+.chips .surprise:disabled {
+  opacity: 0.75;
+}
+
+.chips .surprise[aria-busy="true"] svg {
+  animation: spin 0.8s linear infinite;
+}
+
+.retry-btn.subtle {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+.sleep-badge {
+  color: var(--muted);
+}

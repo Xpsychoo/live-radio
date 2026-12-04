@@ -7,6 +7,12 @@ import { useLocalStorage } from "./useLocalStorage";
 
 export type PlayerStatus = "idle" | "loading" | "playing" | "paused" | "error";
 
+/** A station that hasn't started within this time counts as unavailable. */
+const CONNECT_TIMEOUT_MS = 15_000;
+
+// Safari's AirPlay API, which TypeScript's DOM types don't include.
+type AirPlayAudio = HTMLAudioElement & { webkitShowPlaybackTargetPicker?: () => void };
+
 interface Handlers {
   onNext: () => void;
   onPrev: () => void;
@@ -27,6 +33,17 @@ export function usePlayer(handlers: Handlers) {
     setStatusState(next);
   }, []);
   const [volume, setVolume] = useLocalStorage("radio:volume", 0.8);
+  const volumeRef = useRef(volume);
+  // 0…1 multiplier on the volume, used by the sleep timer to fade out.
+  const fadeRef = useRef(1);
+  // Token of the last start() that actually began playing.
+  const playedTokenRef = useRef(-1);
+  const [castAvailable, setCastAvailable] = useState(false);
+  const [casting, setCasting] = useState(false);
+
+  const applyVolume = useCallback(() => {
+    if (audioRef.current) audioRef.current.volume = Math.max(0, Math.min(1, volumeRef.current * fadeRef.current));
+  }, []);
 
   useEffect(() => {
     handlersRef.current = handlers;
@@ -46,8 +63,15 @@ export function usePlayer(handlers: Handlers) {
   useEffect(() => {
     const a = new Audio();
     a.preload = "none";
+    // In the page (hidden) so Chromecast and AirPlay can pick it up.
+    a.setAttribute("x-webkit-airplay", "allow");
+    a.style.display = "none";
+    document.body.appendChild(a);
     audioRef.current = a;
-    a.addEventListener("playing", () => setStatus("playing"));
+    a.addEventListener("playing", () => {
+      playedTokenRef.current = tokenRef.current;
+      setStatus("playing");
+    });
     a.addEventListener("waiting", () => {
       if (!a.paused) setStatus("loading");
     });
@@ -58,19 +82,49 @@ export function usePlayer(handlers: Handlers) {
     a.addEventListener("error", () => {
       if (a.getAttribute("src")) setStatus("error");
     });
+
+    // Cast: Chromecast through the Remote Playback API (Chrome on Android), AirPlay on Safari.
+    const onAirPlay = (e: Event) =>
+      setCastAvailable((e as Event & { availability?: string }).availability === "available");
+    a.addEventListener("webkitplaybacktargetavailabilitychanged", onAirPlay);
+    let watchId: number | null = null;
+    const remote = a.remote;
+    if (remote) {
+      remote
+        .watchAvailability((available) => setCastAvailable(available))
+        .then((id) => (watchId = id))
+        .catch(() => {
+          // Browser can't watch for devices (most desktops): keep the button hidden.
+        });
+      remote.addEventListener("connect", () => setCasting(true));
+      remote.addEventListener("disconnect", () => setCasting(false));
+    }
+
     return () => {
+      if (remote && watchId !== null) remote.cancelWatchAvailability(watchId).catch(() => {});
       a.pause();
       hlsRef.current?.destroy();
       hlsRef.current = null;
       a.removeAttribute("src");
       a.load();
+      a.remove();
       audioRef.current = null;
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = volume;
-  }, [volume]);
+    volumeRef.current = volume;
+    applyVolume();
+  }, [volume, applyVolume]);
+
+  /** Fade multiplier 0…1 (sleep timer). */
+  const setFade = useCallback(
+    (f: number) => {
+      fadeRef.current = f;
+      applyVolume();
+    },
+    [applyVolume],
+  );
 
   const start = useCallback(
     async (s: Station) => {
@@ -78,10 +132,19 @@ export function usePlayer(handlers: Handlers) {
       if (!a) return;
       const token = ++tokenRef.current;
       detach();
-      a.volume = volume;
+      applyVolume();
       stationRef.current = s;
       setStation(s);
       setStatus("loading");
+
+      // Some streams never answer: give up after a while so auto-skip can move on.
+      setTimeout(() => {
+        if (token === tokenRef.current && playedTokenRef.current !== token && statusRef.current === "loading") {
+          tokenRef.current++;
+          detach();
+          setStatus("error");
+        }
+      }, CONNECT_TIMEOUT_MS);
 
       if (s.hls && !a.canPlayType("application/vnd.apple.mpegurl")) {
         const { default: HlsLib } = await import("hls.js");
@@ -110,26 +173,41 @@ export function usePlayer(handlers: Handlers) {
         setStatus("error");
       }
     },
-    [detach, volume],
+    [detach, applyVolume, setStatus],
   );
 
-  const toggle = useCallback(() => {
+  /** Stop playing (and downloading). No-op unless playing or connecting. */
+  const pause = useCallback(() => {
     const a = audioRef.current;
+    const st = statusRef.current;
+    if (!a || (st !== "playing" && st !== "loading")) return;
+    // Bumping the token cancels a start() still connecting. Set the status here:
+    // detach() reloads the element, which drops the queued "pause" event.
+    tokenRef.current++;
+    a.pause();
+    detach();
+    setStatus("paused");
+  }, [detach, setStatus]);
+
+  const toggle = useCallback(() => {
     const s = stationRef.current;
-    if (!a || !s) return;
+    if (!s) return;
     const st = statusRef.current;
     if (st === "playing" || st === "loading") {
-      // Bumping the token cancels a start() still connecting. Set the status here:
-      // detach() reloads the element, which drops the queued "pause" event.
-      tokenRef.current++;
-      a.pause();
-      detach();
-      setStatus("paused");
+      pause();
       return;
     }
     // Resuming reconnects, which also jumps back to the live broadcast.
     void start(s);
-  }, [detach, start]);
+  }, [pause, start]);
+
+  /** Open the Chromecast / AirPlay device picker. */
+  const cast = useCallback(() => {
+    const a = audioRef.current as AirPlayAudio | null;
+    if (!a) return;
+    if (a.webkitShowPlaybackTargetPicker) a.webkitShowPlaybackTargetPicker();
+    else a.remote?.prompt().catch(() => {});
+  }, []);
 
   /** Show a station in the player without playing it (the last station, on reopening the app). */
   const restore = useCallback(
@@ -185,5 +263,19 @@ export function usePlayer(handlers: Handlers) {
       status === "playing" || status === "loading" ? "playing" : status === "paused" ? "paused" : "none";
   }, [status]);
 
-  return { station, status, volume, setVolume, start, toggle, retry, restore };
+  return {
+    station,
+    status,
+    volume,
+    setVolume,
+    start,
+    toggle,
+    pause,
+    retry,
+    restore,
+    setFade,
+    castAvailable,
+    casting,
+    cast,
+  };
 }

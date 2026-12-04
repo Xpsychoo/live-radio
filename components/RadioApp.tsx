@@ -9,7 +9,8 @@ import StationCard from "./StationCard";
 import PlayerBar from "./PlayerBar";
 import NowPlaying from "./NowPlaying";
 import CountryPicker, { countryName } from "./CountryPicker";
-import { SearchIcon } from "./icons";
+import { DiceIcon, SearchIcon } from "./icons";
+import { useSleepTimer } from "./useSleepTimer";
 import SiteFooter from "./SiteFooter";
 import EmptyState from "./EmptyState";
 
@@ -18,6 +19,9 @@ const GENRES = [
   "hiphop", "lofi", "devotional", "sports", "chillout", "oldies", "country",
 ];
 const PAGE_SIZE = 40;
+/** Auto-skip gives up after this many unavailable stations in a row. */
+const MAX_AUTO_SKIPS = 5;
+const SKIP_COUNTDOWN = 3;
 const LOAD_ERROR = "Couldn't load stations. Check your connection and try again.";
 
 type Tab = "discover" | "favorites" | "recent";
@@ -127,10 +131,95 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
       const cur = player.station;
       if (!cur || list.length === 0) return;
       const i = list.findIndex((x) => x.id === cur.id);
-      const next = list[(i + dir + list.length) % list.length];
-      if (next) play(next, list, label);
+      // Skip stations that already failed this session (unless every one has).
+      for (let k = 1; k <= list.length; k++) {
+        const next = list[(((i + dir * k) % list.length) + list.length) % list.length];
+        if (next.id === cur.id) break;
+        if (!failedRef.current.has(next.id) || k === list.length - 1) {
+          play(next, list, label);
+          return;
+        }
+      }
     };
   });
+
+  // ── Auto-skip: when a station is unavailable, count down and move to the next one.
+  const failedRef = useRef(new Set<string>());
+  const autoSkipsRef = useRef(0);
+  const [skipIn, setSkipIn] = useState<number | null>(null);
+
+  useEffect(() => {
+    const st = player.station;
+    if (player.status === "playing" && st) {
+      failedRef.current.delete(st.id);
+      autoSkipsRef.current = 0;
+    }
+    if (player.status !== "error" || !st) {
+      setSkipIn(null);
+      return;
+    }
+    failedRef.current.add(st.id);
+    const others = queueRef.current.list.some((x) => !failedRef.current.has(x.id));
+    setSkipIn(others && autoSkipsRef.current < MAX_AUTO_SKIPS ? SKIP_COUNTDOWN : null);
+  }, [player.status, player.station]);
+
+  useEffect(() => {
+    if (skipIn === null) return;
+    if (skipIn === 0) {
+      autoSkipsRef.current++;
+      setSkipIn(null);
+      stepRef.current(1);
+      return;
+    }
+    const t = setTimeout(() => setSkipIn((n) => (n === null ? null : n - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [skipIn]);
+
+  const retry = () => {
+    autoSkipsRef.current = 0;
+    if (player.station) failedRef.current.delete(player.station.id);
+    player.retry();
+  };
+
+  // ── Sleep timer
+  const sleep = useSleepTimer({ pause: player.pause, setFade: player.setFade });
+
+  // ── Surprise me: a random pick from the 100 best-rated stations for the current country/genre.
+  // (The directory caches its own "random" order, so repeated requests return the same stations.)
+  const [surprising, setSurprising] = useState(false);
+  const surprise = async () => {
+    if (surprising) return;
+    setSurprising(true);
+    try {
+      const p = new URLSearchParams({ order: "votes", limit: "100" });
+      if (country) p.set("country", country);
+      if (genre) p.set("tag", genre);
+      const res = await fetch(`/api/stations?${p}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = (await res.json()) as StationsResponse;
+      const shuffled = d.stations
+        .map((x) => ({ x, r: Math.random() }))
+        .sort((a, b) => a.r - b.r)
+        .map(({ x }) => x)
+        .filter((x) => !failedRef.current.has(x.id));
+      // Prefer something new: not playing now and not among the last 10 played.
+      const skip = new Set([player.station?.id, ...recent.slice(0, 10).map((x) => x.id)]);
+      const pick = shuffled.find((x) => !skip.has(x.id)) ?? shuffled[0];
+      if (!pick) {
+        setError("Nothing to surprise you with here. Try another genre or country.");
+        return;
+      }
+      const label = ["Surprise mix 🎲", genre && genre[0].toUpperCase() + genre.slice(1), country && countryName(country)]
+        .filter(Boolean)
+        .join(" · ");
+      play(pick, [pick, ...shuffled.filter((x) => x.id !== pick.id)], label);
+      setExpanded(true);
+    } catch {
+      setError(LOAD_ERROR);
+    } finally {
+      setSurprising(false);
+    }
+  };
 
   // Reopening the app shows the last station in the player, ready to resume.
   const restoredRef = useRef(false);
@@ -326,6 +415,10 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
             </div>
 
             <div className="chips" role="group" aria-label="Genre">
+              <button className="surprise" onClick={surprise} disabled={surprising} aria-busy={surprising}>
+                <DiceIcon />
+                {surprising ? "Picking…" : "Surprise me"}
+              </button>
               {["", ...GENRES].map((g) => (
                 <button key={g || "all"} className={genre === g ? "on" : ""} onClick={() => setGenre(g)} aria-pressed={genre === g}>
                   {g || "All"}
@@ -451,12 +544,15 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
           volume={player.volume}
           favorite={favIds.has(player.station.id)}
           onToggle={player.toggle}
-          onRetry={player.retry}
+          onRetry={retry}
           onNext={() => stepRef.current(1)}
           onPrev={() => stepRef.current(-1)}
           onVolume={player.setVolume}
           onToggleFavorite={() => player.station && toggleFavorite(player.station)}
           onExpand={() => setExpanded(true)}
+          skipIn={skipIn}
+          onCancelSkip={() => setSkipIn(null)}
+          sleepLeft={sleep.remaining}
         />
       )}
 
@@ -470,12 +566,19 @@ export default function RadioApp({ initialStation }: { initialStation?: Station 
           favIds={favIds}
           onClose={() => setExpanded(false)}
           onToggle={player.toggle}
-          onRetry={player.retry}
+          onRetry={retry}
           onNext={() => stepRef.current(1)}
           onPrev={() => stepRef.current(-1)}
           onVolume={player.setVolume}
           onToggleFavorite={toggleFavorite}
           onPlay={(s) => play(s, queue.list, queue.label)}
+          onPlayFrom={(s, list, label) => play(s, list, label)}
+          skipIn={skipIn}
+          onCancelSkip={() => setSkipIn(null)}
+          sleep={sleep}
+          castAvailable={player.castAvailable}
+          casting={player.casting}
+          onCast={player.cast}
         />
       )}
     </div>

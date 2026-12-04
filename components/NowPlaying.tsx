@@ -8,9 +8,13 @@ import { useLocalStorage } from "./useLocalStorage";
 import RetroRadio from "./RetroRadio";
 import Turntable from "./Turntable";
 import StationLogo from "./StationLogo";
-import { ChevronDownIcon, HeartIcon, ListIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, ShareIcon, VolumeIcon } from "./icons";
+import { CastIcon, ChevronDownIcon, HeartIcon, ListIcon, MoonIcon, NextIcon, PauseIcon, PlayIcon, PrevIcon, ShareIcon, VolumeIcon } from "./icons";
 import { useSwipe } from "./useSwipe";
 import { Credit } from "./SiteFooter";
+import SimilarStations from "./SimilarStations";
+import { formatCountdown } from "./useSleepTimer";
+
+const SLEEP_OPTIONS = [15, 30, 45, 60, 90];
 import { shareStation } from "@/lib/share";
 
 type Skin = "radio" | "vinyl";
@@ -30,6 +34,14 @@ interface Props {
   onVolume: (v: number) => void;
   onToggleFavorite: (s: Station) => void;
   onPlay: (s: Station) => void;
+  /** Play a station with a new queue (from "More like this"). */
+  onPlayFrom: (s: Station, list: Station[], label: string) => void;
+  skipIn: number | null;
+  onCancelSkip: () => void;
+  sleep: { remaining: number | null; start: (minutes: number) => void; cancel: () => void };
+  castAvailable: boolean;
+  casting: boolean;
+  onCast: () => void;
 }
 
 const STATUS_TEXT: Record<PlayerStatus, string> = {
@@ -51,6 +63,8 @@ export default function NowPlaying(p: Props) {
   const [slide, setSlide] = useState<"from-right" | "from-left" | "none">("none");
   const [toast, setToast] = useState<string | null>(null);
   const [tip, setTip] = useState<string | null>(null);
+  const [sleepMenu, setSleepMenu] = useState(false);
+  const sleepRef = useRef<HTMLDivElement>(null);
   const active = status === "playing" || status === "loading";
   const favorite = p.favIds.has(station.id);
   const meta = [station.country, ...station.tags.slice(0, 3)].filter(Boolean).join(" · ");
@@ -130,6 +144,15 @@ export default function NowPlaying(p: Props) {
     const t = setTimeout(() => setToast(null), 2200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!sleepMenu) return;
+    const onDown = (e: PointerEvent) => {
+      if (!sleepRef.current?.contains(e.target as Node)) setSleepMenu(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [sleepMenu]);
 
   const share = async () => {
     const r = await shareStation(station);
@@ -258,11 +281,22 @@ export default function NowPlaying(p: Props) {
             <div className="np-live-row" aria-live="polite">
               <span>
                 {status === "playing" && <span className="live-dot" />}
-                {STATUS_TEXT[status]}
-                {status === "error" && (
-                  <button className="link" onClick={p.onRetry}>
-                    Retry
-                  </button>
+                {status === "error" && p.skipIn !== null ? (
+                  <>
+                    Station offline · trying the next one in {p.skipIn}…
+                    <button className="link" onClick={p.onCancelSkip}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {STATUS_TEXT[status]}
+                    {status === "error" && (
+                      <button className="link" onClick={p.onRetry}>
+                        Retry
+                      </button>
+                    )}
+                  </>
                 )}
               </span>
               <span>{info}</span>
@@ -293,6 +327,64 @@ export default function NowPlaying(p: Props) {
               aria-label="Volume"
             />
           </label>
+
+          <div className="np-extras">
+            <div className="sleep" ref={sleepRef}>
+              <button
+                className={`chip-btn${p.sleep.remaining !== null ? " on" : ""}`}
+                onClick={() => setSleepMenu((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={sleepMenu}
+              >
+                <MoonIcon />
+                {p.sleep.remaining !== null ? formatCountdown(p.sleep.remaining) : "Sleep timer"}
+              </button>
+              {sleepMenu && (
+                <div className="sleep-menu" role="menu" aria-label="Stop playing after">
+                  <div className="sleep-menu-title">Stop playing after</div>
+                  {SLEEP_OPTIONS.map((m) => (
+                    <button
+                      key={m}
+                      role="menuitem"
+                      onClick={() => {
+                        p.sleep.start(m);
+                        setSleepMenu(false);
+                        setToast(`🌙 Radio will fade out in ${m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`}`);
+                      }}
+                    >
+                      {m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`}
+                    </button>
+                  ))}
+                  {p.sleep.remaining !== null && (
+                    <button
+                      role="menuitem"
+                      className="danger"
+                      onClick={() => {
+                        p.sleep.cancel();
+                        setSleepMenu(false);
+                      }}
+                    >
+                      Turn off timer
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {(p.castAvailable || p.casting) && (
+              <button className={`chip-btn${p.casting ? " on" : ""}`} onClick={p.onCast}>
+                <CastIcon />
+                {p.casting ? "Casting" : "Cast"}
+              </button>
+            )}
+          </div>
+
+          <SimilarStations
+            station={station}
+            onPlay={(s, list) => {
+              setSlide("from-right");
+              p.onPlayFrom(s, list, `Like ${station.name}`);
+            }}
+          />
         </section>
 
         {showList && (

@@ -56,3 +56,24 @@ export const ShareIcon = ({ size = 22 }: P) => (
     <path d="M5 12v6.5A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V12" />
   </svg>
 );
+
+export const MoonIcon = ({ size = 18 }: P) => svg(size, <path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a.7.7 0 0 0-.9-.8A9.5 9.5 0 1 0 21.3 15.5a.7.7 0 0 0-.8-.9z" />);
+
+export const CastIcon = ({ size = 18 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
+    <path d="M3 8V6.5A1.5 1.5 0 0 1 4.5 5h15A1.5 1.5 0 0 1 21 6.5v11a1.5 1.5 0 0 1-1.5 1.5H14" />
+    <path d="M3 12a7 7 0 0 1 7 7M3 15.5A3.5 3.5 0 0 1 6.5 19" />
+    <circle cx="3.6" cy="18.4" r=".6" fill="currentColor" />
+  </svg>
+);
+
+export const DiceIcon = ({ size = 18 }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+    <rect x="3.5" y="3.5" width="17" height="17" rx="4" />
+    <circle cx="8.5" cy="8.5" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="15.5" cy="8.5" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="8.5" cy="15.5" r="1.3" fill="currentColor" stroke="none" />
+    <circle cx="15.5" cy="15.5" r="1.3" fill="currentColor" stroke="none" />
+  </svg>
+);
