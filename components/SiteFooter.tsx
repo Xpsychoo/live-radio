@@ -1,4 +1,5 @@
 export const PORTFOLIO_URL = "https://ajaychoudhary.netlify.app/";
+export const SUPPORT_URL = "https://buymeachai.in/kumarajay27";
 
 /** "Crafted with ♥ by Ajay Choudhary", as in the other apps. */
 export function Credit({ className = "" }: { className?: string }) {
@@ -27,7 +28,12 @@ export default function SiteFooter() {
             <span>Thousands of live stations from around the world, free.</span>
           </div>
         </div>
-        <Credit />
+        <div className="site-footer-actions">
+          <a className="chai" href={SUPPORT_URL} target="_blank" rel="noopener">
+            <span aria-hidden="true">☕</span> Buy me a chai
+          </a>
+          <Credit />
+        </div>
       </div>
       <p className="site-footer-legal">
         Station directory by{" "}

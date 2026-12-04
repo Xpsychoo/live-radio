@@ -1161,3 +1161,37 @@ main {
   border-color: var(--accent);
   background: var(--surface);
 }
+
+/* ── Support button in the footer */
+.site-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.chai {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ffb347, #ff7a3d);
+  color: #2a1606;
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 6px 18px rgba(255, 122, 61, 0.25);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.chai:hover,
+.chai:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(255, 122, 61, 0.4);
+}
+
+.chai span {
+  font-size: 1.05rem;
+}
