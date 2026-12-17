@@ -8,9 +8,11 @@ export interface SearchOptions {
   order?: "votes" | "clickcount";
   limit?: number;
   offset?: number;
+  /** Seconds to cache the directory's answer (default 10 min). */
+  cacheFor?: number;
 }
 
-/** Search the station directory, keeping only stations a browser can play (cached 10 min). */
+/** Search the station directory, keeping only stations a browser can play. */
 export async function searchStations(o: SearchOptions): Promise<StationsResponse> {
   const params = new URLSearchParams({
     limit: String(Math.min(100, Math.max(1, o.limit ?? 40))),
@@ -27,7 +29,7 @@ export async function searchStations(o: SearchOptions): Promise<StationsResponse
   const tag = o.tag?.trim().toLowerCase().slice(0, 50);
   if (tag) params.set("tag", tag);
 
-  const raw = await rbFetch<RawStation[]>(`/json/stations/search?${params}`, 600);
+  const raw = await rbFetch<RawStation[]>(`/json/stations/search?${params}`, o.cacheFor ?? 600);
   // The directory has many duplicate entries of the same station; keep the first.
   const seen = new Set<string>();
   const stations: Station[] = [];

@@ -6,6 +6,8 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://cloudradio
 export const SITE_NAME = "Live Radio";
 /** Stations per page, in the app and on server-rendered listings. */
 export const LIST_PAGE_SIZE = 40;
+/** A country + genre page with fewer stations than this is too thin to be a search result: noindex, and kept out of the sitemap. */
+export const MIN_INDEXED_STATIONS = 6;
 
 /**
  * Genres with their own landing page (/genre/<tag>). Tags are Radio Browser tags; names are
